@@ -1,0 +1,971 @@
+[
+    {
+        "id": "tmld_tab",
+        "type": "tab",
+        "label": "TinyML",
+        "disabled": false,
+        "info": "Projet TinyML : mouvement (MPU6050) + cardiaque (MAX30102), fusion, alarme memorisee, LED et acquittement du Pilotage"
+    },
+    {
+        "id": "tmld_in_mov",
+        "type": "mqtt in",
+        "z": "tmld_tab",
+        "name": "Mouvement TinyML",
+        "topic": "esp32/tinyml/mouvement",
+        "qos": "0",
+        "datatype": "auto",
+        "broker": "mqtt_broker",
+        "nl": false,
+        "rap": true,
+        "rh": 0,
+        "inputs": 0,
+        "x": 180,
+        "y": 100,
+        "wires": [
+            [
+                "tmld_fn_mov"
+            ]
+        ]
+    },
+    {
+        "id": "tmld_in_card",
+        "type": "mqtt in",
+        "z": "tmld_tab",
+        "name": "Cardiaque TinyML",
+        "topic": "tinyml/cardiaque",
+        "qos": "0",
+        "datatype": "auto",
+        "broker": "mqtt_broker",
+        "nl": false,
+        "rap": true,
+        "rh": 0,
+        "inputs": 0,
+        "x": 180,
+        "y": 220,
+        "wires": [
+            [
+                "tmld_fn_card"
+            ]
+        ]
+    },
+    {
+        "id": "tmld_in_btn",
+        "type": "mqtt in",
+        "z": "tmld_tab",
+        "name": "Bouton du Pilotage",
+        "topic": "esp32/button",
+        "qos": "0",
+        "datatype": "auto",
+        "broker": "mqtt_broker",
+        "nl": false,
+        "rap": true,
+        "rh": 0,
+        "inputs": 0,
+        "x": 180,
+        "y": 340,
+        "wires": [
+            [
+                "tmld_fn_fusion"
+            ]
+        ]
+    },
+    {
+        "id": "tmld_fn_mov",
+        "type": "function",
+        "z": "tmld_tab",
+        "name": "Analyse mouvement",
+        "func": "// Analyse d'un message {\"classe\":\"...\",\"confiance\":0.9} (accepte aussi \"confidence\")\nlet d = msg.payload;\nif (typeof d === 'string') { try { d = JSON.parse(d); } catch (e) { return null; } }\nif (!d || typeof d !== 'object') return null;\n\nconst classe = String(d.classe || '').trim();\nconst conf = Number(d.confiance !== undefined ? d.confiance : d.confidence);\nif (!classe || !Number.isFinite(conf)) return null;\n\n// nom sans accent, en minuscules, pour comparer facilement\nconst norm = classe.toLowerCase().normalize('NFD').replace(/[\\u0300-\\u036f]/g, '');\n\nlet niveau = 0;          // 0, 1 ou 2 (pour le graphique d'historique)\nlet crit = false;        // vrai si la classe est \"critique\"\nlet gravite = 'ok';      // ok / moyen / critique (couleur de la carte)\nlet libelle = classe;    // nom affiche\nif (norm.includes('repetitif')) { niveau = 2; crit = true; gravite = 'critique'; libelle = 'Geste répétitif'; }   // critique\nelse if (norm.includes('normal')) { niveau = 1; libelle = 'Geste normal'; }\nelse { libelle = 'Repos'; }\n\nflow.set('stale_mov', false);\nflow.set('mov', { classe: classe, conf: conf, t: Date.now(), crit: crit });\n\nreturn [\n    { payload: { classe: classe, libelle: libelle, conf: Math.round(conf * 100), niveau: niveau, gravite: gravite, stale: false } },  // 1 : carte du dashboard\n    { topic: 'Mouvement', payload: niveau },                                                                                                  // 2 : historique\n    { topic: 'mov', payload: 'maj' }                                                                                                    // 3 : previent la fusion\n];",
+        "outputs": 3,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 450,
+        "y": 100,
+        "wires": [
+            [
+                "tmld_tpl_mov"
+            ],
+            [
+                "tmld_chart"
+            ],
+            [
+                "tmld_fn_fusion"
+            ]
+        ]
+    },
+    {
+        "id": "tmld_fn_card",
+        "type": "function",
+        "z": "tmld_tab",
+        "name": "Analyse cardiaque",
+        "func": "// Analyse d'un message {\"classe\":\"...\",\"confiance\":0.9} (accepte aussi \"confidence\")\nlet d = msg.payload;\nif (typeof d === 'string') { try { d = JSON.parse(d); } catch (e) { return null; } }\nif (!d || typeof d !== 'object') return null;\n\nconst classe = String(d.classe || '').trim();\nconst conf = Number(d.confiance !== undefined ? d.confiance : d.confidence);\nif (!classe || !Number.isFinite(conf)) return null;\n\n// nom sans accent, en minuscules, pour comparer facilement\nconst norm = classe.toLowerCase().normalize('NFD').replace(/[\\u0300-\\u036f]/g, '');\n\nlet niveau = 0;          // 0, 1 ou 2 (pour le graphique d'historique)\nlet crit = false;        // vrai si la classe est \"critique\"\nlet gravite = 'ok';      // ok / moyen / critique (couleur de la carte)\nlet libelle = classe;    // nom affiche\nif (norm.includes('soutenue')) { niveau = 2; crit = true; gravite = 'critique'; libelle = 'Activité soutenue'; }   // critique\nelse if (norm.includes('legere')) { niveau = 1; gravite = 'moyen'; libelle = 'Activité légère'; }\nelse { libelle = 'Repos'; }\n\nflow.set('stale_card', false);\nflow.set('card', { classe: classe, conf: conf, t: Date.now(), crit: crit });\n\nreturn [\n    { payload: { classe: classe, libelle: libelle, conf: Math.round(conf * 100), niveau: niveau, gravite: gravite, stale: false } },  // 1 : carte du dashboard\n    { topic: 'Cardiaque', payload: niveau },                                                                                                  // 2 : historique\n    { topic: 'card', payload: 'maj' }                                                                                                    // 3 : previent la fusion\n];",
+        "outputs": 3,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 450,
+        "y": 220,
+        "wires": [
+            [
+                "tmld_tpl_card"
+            ],
+            [
+                "tmld_chart"
+            ],
+            [
+                "tmld_fn_fusion"
+            ]
+        ]
+    },
+    {
+        "id": "tmld_fn_fusion",
+        "type": "function",
+        "z": "tmld_tab",
+        "name": "Fusion et alarme memorisee",
+        "func": "// FUSION : alarme MEMORISEE si mouvement critique ET cardiaque critique en meme temps\n// (elle reste allumee jusqu'a l'acquittement par le bouton du Pilotage)\nconst SEUIL   = 0.80;     // confiance minimale pour considerer un resultat \"critique\"\nconst FRAIS   = 30000;    // on ignore les resultats de plus de 30 s\nconst SILENCE = 30000;    // silence apres acquittement\nconst now = Date.now();\n\nconst mov  = flow.get('mov');\nconst card = flow.get('card');\nlet alarme   = flow.get('alarme') || false;\nlet ackUntil = flow.get('ackUntil') || 0;\n\n// 1) Bouton du Pilotage : acquittement a l'appui (front montant)\nif (msg.topic === 'esp32/button') {\n    const v = String(msg.payload).trim().toLowerCase();\n    const appuye = (v === '1' || v === 'true' || v === 'down' || v === 'pressed');\n    const prec = flow.get('btnPrec') || false;\n    flow.set('btnPrec', appuye);\n    if (appuye && !prec && alarme) {\n        ackUntil = now + SILENCE;\n        flow.set('ackUntil', ackUntil);\n        alarme = false;\n    }\n}\n\n// 2) Les deux signaux sont-ils critiques ET recents ?\nconst frais = (x) => x && (now - x.t) <= FRAIS;\nconst critMov  = frais(mov)  && mov.crit  && mov.conf  >= SEUIL;\nconst critCard = frais(card) && card.crit && card.conf >= SEUIL;\nconst condition = critMov && critCard;\n\nif (now < ackUntil) {\n    alarme = false;                 // silence apres acquittement\n} else if (condition) {\n    alarme = true;                  // declenchement\n}\n// sinon : l'alarme est MEMORISEE, elle reste allumee jusqu'a l'appui sur le bouton\nconst change = (alarme !== (flow.get('alarme') || false));\nflow.set('alarme', alarme);\n\n// 3) Etat affiche sur le dashboard\nlet etat, titre, texte;\nif (alarme && condition) {\n    etat = 'alarme'; titre = 'ALARME';\n    texte = 'Geste répétitif et effort cardiaque soutenu en même temps. Appuyer sur le bouton du Pilotage pour acquitter.';\n} else if (alarme) {\n    etat = 'memorisee'; titre = 'ALARME MÉMORISÉE';\n    texte = 'La situation est revenue à la normale, mais l\\'alarme doit être acquittée avec le bouton du Pilotage.';\n} else if (now < ackUntil) {\n    etat = 'acquittee'; titre = 'ALARME ACQUITTÉE';\n    texte = 'Silence pendant encore ' + Math.ceil((ackUntil - now) / 1000) + ' s.';\n} else if (!frais(mov) || !frais(card)) {\n    const manque = [];\n    if (!frais(mov)) manque.push('mouvement');\n    if (!frais(card)) manque.push('cardiaque');\n    etat = 'attente'; titre = 'EN ATTENTE DE DONNÉES';\n    texte = 'Aucune mesure récente : ' + manque.join(' et ') + '.';\n} else {\n    etat = 'normal'; titre = 'SITUATION NORMALE';\n    texte = 'Aucune pénibilité détectée.';\n}\n\n// 4) Sorties : 0 LED | 1 bandeau | 2 MQTT alarme | 3 carte cardiaque perimee | 4 carte mouvement perimee\nconst sorties = [null, null, null, null, null];\n\n// LED du Pilotage : a chaque changement, puis rappel toutes les 5 s\nconst dernierLed = flow.get('ledT') || 0;\nif (change || now - dernierLed >= 5000) {\n    flow.set('ledT', now);\n    sorties[0] = { topic: 'esp32/output', payload: alarme ? '1' : '0' };\n}\n\n// Bandeau : seulement s'il change\nconst bandeau = { etat: etat, titre: titre, texte: texte, led: alarme, bouton: flow.get('btnPrec') || false };\nconst cle = JSON.stringify(bandeau);\nif (cle !== flow.get('bandeau')) {\n    flow.set('bandeau', cle);\n    sorties[1] = { payload: bandeau };\n}\n\n// Message MQTT d'alarme : seulement a un changement d'etat\nif (change) {\n    sorties[2] = { payload: JSON.stringify({\n        alarme: alarme,\n        mouvement: mov ? mov.classe : null,\n        cardiaque: card ? card.classe : null\n    }) };\n}\n\n// Resultat trop ancien (> 30 s) : on le dit sur la carte, une seule fois\nif (!frais(card) && !flow.get('stale_card')) {\n    flow.set('stale_card', true);\n    sorties[3] = { payload: { stale: true } };\n}\nif (!frais(mov) && !flow.get('stale_mov')) {\n    flow.set('stale_mov', true);\n    sorties[4] = { payload: { stale: true } };\n}\n\nreturn sorties;",
+        "outputs": 5,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 740,
+        "y": 280,
+        "wires": [
+            [
+                "tmld_out_led"
+            ],
+            [
+                "tmld_tpl_banner"
+            ],
+            [
+                "tmld_out_alarm",
+                "tmld_fn_notif"
+            ],
+            [
+                "tmld_tpl_card"
+            ],
+            [
+                "tmld_tpl_mov"
+            ]
+        ]
+    },
+    {
+        "id": "tmld_tick",
+        "type": "inject",
+        "z": "tmld_tab",
+        "name": "Horloge 1 s (a ne pas supprimer)",
+        "props": [
+            {
+                "p": "topic",
+                "vt": "str"
+            }
+        ],
+        "repeat": "1",
+        "crontab": "",
+        "once": true,
+        "onceDelay": 1,
+        "topic": "tick",
+        "x": 460,
+        "y": 400,
+        "wires": [
+            [
+                "tmld_fn_fusion"
+            ]
+        ]
+    },
+    {
+        "id": "tmld_out_led",
+        "type": "mqtt out",
+        "z": "tmld_tab",
+        "name": "LED du Pilotage",
+        "topic": "esp32/output",
+        "qos": "0",
+        "retain": "false",
+        "respTopic": "",
+        "contentType": "",
+        "userProps": "",
+        "correl": "",
+        "expiry": "",
+        "broker": "mqtt_broker",
+        "x": 1030,
+        "y": 200,
+        "wires": []
+    },
+    {
+        "id": "tmld_out_alarm",
+        "type": "mqtt out",
+        "z": "tmld_tab",
+        "name": "Etat alarme (tinyml/alarme)",
+        "topic": "tinyml/alarme",
+        "qos": "0",
+        "retain": "false",
+        "respTopic": "",
+        "contentType": "",
+        "userProps": "",
+        "correl": "",
+        "expiry": "",
+        "broker": "mqtt_broker",
+        "x": 1040,
+        "y": 280,
+        "wires": []
+    },
+    {
+        "id": "tmld_fn_notif",
+        "type": "function",
+        "z": "tmld_tab",
+        "name": "Notification alarme",
+        "func": "let d = msg.payload;\nif (typeof d === 'string') { try { d = JSON.parse(d); } catch (e) { return null; } }\nif (!d || d.alarme !== true) return null;\nreturn { payload: 'ALARME TinyML : ' + d.mouvement + ' + ' + d.cardiaque };",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 1030,
+        "y": 360,
+        "wires": [
+            [
+                "tmld_notif"
+            ]
+        ]
+    },
+    {
+        "id": "tmld_notif",
+        "type": "ui-notification",
+        "z": "tmld_tab",
+        "ui": "795bf448bb83b6e8",
+        "position": "top right",
+        "colorDefault": true,
+        "color": "#000000",
+        "displayTime": "8",
+        "showCountdown": true,
+        "outputs": 1,
+        "allowDismiss": true,
+        "dismissText": "Fermer",
+        "allowConfirm": false,
+        "confirmText": "Confirm",
+        "raw": false,
+        "className": "",
+        "name": "Alerte TinyML",
+        "x": 1250,
+        "y": 360,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "tmld_tpl_banner",
+        "type": "ui-template",
+        "z": "tmld_tab",
+        "group": "tmld_g_alarme",
+        "page": "",
+        "ui": "",
+        "name": "Bandeau alarme",
+        "order": 1,
+        "width": "12",
+        "height": "3",
+        "head": "",
+        "format": "<template>\n  <div class=\"bn-box\" :class=\"msg && msg.payload ? 'bn-' + msg.payload.etat : 'bn-attente'\">\n    <div class=\"bn-main\">\n      <div class=\"bn-titre\">{{ msg && msg.payload ? msg.payload.titre : 'EN ATTENTE DE DONNÉES' }}</div>\n      <div class=\"bn-texte\">{{ msg && msg.payload ? msg.payload.texte : 'Aucune mesure récente.' }}</div>\n    </div>\n    <div class=\"bn-chips\">\n      <div class=\"bn-chip\" :class=\"msg && msg.payload && msg.payload.led ? 'on' : ''\">\n        <span class=\"bn-dot\"></span> LED du Pilotage : <b>{{ msg && msg.payload && msg.payload.led ? 'ALLUMÉE' : 'éteinte' }}</b>\n      </div>\n      <div class=\"bn-chip\" :class=\"msg && msg.payload && msg.payload.bouton ? 'on' : ''\">\n        <span class=\"bn-dot\"></span> Bouton : <b>{{ msg && msg.payload && msg.payload.bouton ? 'APPUYÉ' : 'relâché' }}</b>\n      </div>\n    </div>\n  </div>\n</template>\n<style>\n.bn-box{border-radius:16px;padding:22px 26px;color:#fff;background:#7b8797;display:flex;flex-wrap:wrap;gap:16px;align-items:center;justify-content:space-between;box-shadow:0 2px 8px rgba(20,40,80,.18)}\n.bn-normal{background:linear-gradient(135deg,#2e9e5b,#46b97a)}\n.bn-attente{background:linear-gradient(135deg,#6b7788,#8a96a8)}\n.bn-acquittee{background:linear-gradient(135deg,#2f6fd0,#4b8ae6)}\n.bn-memorisee{background:linear-gradient(135deg,#d97a14,#f0a020)}\n.bn-alarme{background:linear-gradient(135deg,#c62828,#e84545);animation:bnpulse 1s infinite}\n@keyframes bnpulse{0%{box-shadow:0 0 0 0 rgba(232,69,69,.6)}70%{box-shadow:0 0 0 18px rgba(232,69,69,0)}100%{box-shadow:0 0 0 0 rgba(232,69,69,0)}}\n.bn-titre{font-size:30px;font-weight:800;letter-spacing:.5px}\n.bn-texte{font-size:16px;opacity:.95;margin-top:4px;max-width:760px}\n.bn-chips{display:flex;flex-direction:column;gap:8px}\n.bn-chip{background:rgba(255,255,255,.18);border-radius:999px;padding:6px 14px;font-size:14px;display:flex;align-items:center;gap:8px}\n.bn-chip.on{background:rgba(255,255,255,.95);color:#222}\n.bn-dot{width:10px;height:10px;border-radius:50%;background:#fff;opacity:.6}.bn-chip.on .bn-dot{background:#d93a3a;opacity:1}\n</style>",
+        "storeOutMessages": true,
+        "passthru": false,
+        "resendOnRefresh": true,
+        "templateScope": "local",
+        "className": "",
+        "x": 1000,
+        "y": 120,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "tmld_tpl_mov",
+        "type": "ui-template",
+        "z": "tmld_tab",
+        "group": "tmld_g_modeles",
+        "page": "",
+        "ui": "",
+        "name": "Carte mouvement",
+        "order": 1,
+        "width": "6",
+        "height": "4",
+        "head": "",
+        "format": "<template>\n  <div class=\"tm-card\" :class=\"msg && msg.payload && !msg.payload.stale ? msg.payload.gravite : ''\">\n    <div class=\"tm-head\"><span class=\"tm-icon\">🏃</span><span>Mouvement — MPU6050</span></div>\n    <template v-if=\"msg && msg.payload && !msg.payload.stale\">\n      <div class=\"tm-badge\" :class=\"msg.payload.gravite\">{{ msg.payload.libelle }}</div>\n      <div class=\"tm-conf\">Confiance : <b>{{ msg.payload.conf }} %</b></div>\n      <div class=\"tm-bar\"><div class=\"tm-fill\" :class=\"msg.payload.gravite\" :style=\"{ width: msg.payload.conf + '%' }\"></div></div>\n    </template>\n    <div v-else class=\"tm-none\">Aucune mesure récente</div>\n  </div>\n</template>\n<style>\n.tm-card{background:#fff;border-radius:14px;padding:16px 18px;box-shadow:0 1px 4px rgba(20,40,80,.12);border-left:6px solid #9aa5b5;font-family:inherit}\n.tm-card.ok{border-left-color:#2e9e5b}.tm-card.moyen{border-left-color:#f0a020}.tm-card.critique{border-left-color:#d93a3a}\n.tm-head{display:flex;align-items:center;gap:10px;color:#5b6778;font-size:14px;font-weight:600;letter-spacing:.3px;text-transform:uppercase}\n.tm-icon{font-size:22px}\n.tm-badge{display:inline-block;margin:12px 0 8px;padding:6px 16px;border-radius:999px;font-size:22px;font-weight:700;color:#fff;background:#9aa5b5}\n.tm-badge.ok{background:#2e9e5b}.tm-badge.moyen{background:#f0a020}.tm-badge.critique{background:#d93a3a}\n.tm-conf{font-size:14px;color:#5b6778;margin-bottom:6px}.tm-conf b{color:#1c2a3a;font-size:16px}\n.tm-bar{height:10px;background:#e8edf3;border-radius:999px;overflow:hidden}\n.tm-fill{height:100%;border-radius:999px;background:#9aa5b5;transition:width .4s}\n.tm-fill.ok{background:#2e9e5b}.tm-fill.moyen{background:#f0a020}.tm-fill.critique{background:#d93a3a}\n.tm-none{margin-top:14px;padding:10px 0;color:#8a94a3;font-size:16px;font-style:italic}\n</style>",
+        "storeOutMessages": true,
+        "passthru": false,
+        "resendOnRefresh": true,
+        "templateScope": "local",
+        "className": "",
+        "x": 1000,
+        "y": 40,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "tmld_tpl_card",
+        "type": "ui-template",
+        "z": "tmld_tab",
+        "group": "tmld_g_modeles",
+        "page": "",
+        "ui": "",
+        "name": "Carte cardiaque",
+        "order": 2,
+        "width": "6",
+        "height": "4",
+        "head": "",
+        "format": "<template>\n  <div class=\"tm-card\" :class=\"msg && msg.payload && !msg.payload.stale ? msg.payload.gravite : ''\">\n    <div class=\"tm-head\"><span class=\"tm-icon\">❤️</span><span>Cardiaque — MAX30102</span></div>\n    <template v-if=\"msg && msg.payload && !msg.payload.stale\">\n      <div class=\"tm-badge\" :class=\"msg.payload.gravite\">{{ msg.payload.libelle }}</div>\n      <div class=\"tm-conf\">Confiance : <b>{{ msg.payload.conf }} %</b></div>\n      <div class=\"tm-bar\"><div class=\"tm-fill\" :class=\"msg.payload.gravite\" :style=\"{ width: msg.payload.conf + '%' }\"></div></div>\n    </template>\n    <div v-else class=\"tm-none\">Aucune mesure récente</div>\n  </div>\n</template>\n<style>\n.tm-card{background:#fff;border-radius:14px;padding:16px 18px;box-shadow:0 1px 4px rgba(20,40,80,.12);border-left:6px solid #9aa5b5;font-family:inherit}\n.tm-card.ok{border-left-color:#2e9e5b}.tm-card.moyen{border-left-color:#f0a020}.tm-card.critique{border-left-color:#d93a3a}\n.tm-head{display:flex;align-items:center;gap:10px;color:#5b6778;font-size:14px;font-weight:600;letter-spacing:.3px;text-transform:uppercase}\n.tm-icon{font-size:22px}\n.tm-badge{display:inline-block;margin:12px 0 8px;padding:6px 16px;border-radius:999px;font-size:22px;font-weight:700;color:#fff;background:#9aa5b5}\n.tm-badge.ok{background:#2e9e5b}.tm-badge.moyen{background:#f0a020}.tm-badge.critique{background:#d93a3a}\n.tm-conf{font-size:14px;color:#5b6778;margin-bottom:6px}.tm-conf b{color:#1c2a3a;font-size:16px}\n.tm-bar{height:10px;background:#e8edf3;border-radius:999px;overflow:hidden}\n.tm-fill{height:100%;border-radius:999px;background:#9aa5b5;transition:width .4s}\n.tm-fill.ok{background:#2e9e5b}.tm-fill.moyen{background:#f0a020}.tm-fill.critique{background:#d93a3a}\n.tm-none{margin-top:14px;padding:10px 0;color:#8a94a3;font-size:16px;font-style:italic}\n</style>",
+        "storeOutMessages": true,
+        "passthru": false,
+        "resendOnRefresh": true,
+        "templateScope": "local",
+        "className": "",
+        "x": 1000,
+        "y": 80,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "tmld_chart",
+        "type": "ui-chart",
+        "z": "tmld_tab",
+        "group": "tmld_g_histo",
+        "name": "Historique des classes",
+        "label": "Historique des classes (0 = repos, 1 = moyen, 2 = critique)",
+        "order": 1,
+        "chartType": "line",
+        "category": "topic",
+        "categoryType": "msg",
+        "xAxisLabel": "",
+        "xAxisProperty": "",
+        "xAxisPropertyType": "property",
+        "xAxisType": "time",
+        "xAxisFormat": "",
+        "xAxisFormatType": "auto",
+        "xmin": "",
+        "xmax": "",
+        "yAxisLabel": "",
+        "yAxisProperty": "",
+        "yAxisPropertyType": "property",
+        "ymin": "0",
+        "ymax": "2",
+        "bins": "",
+        "action": "append",
+        "stackSeries": false,
+        "pointShape": "circle",
+        "pointRadius": "2",
+        "showLegend": true,
+        "removeOlder": "10",
+        "removeOlderUnit": "60",
+        "removeOlderPoints": "200",
+        "colors": [
+            "#1976d2",
+            "#d62728",
+            "#000000",
+            "#000000",
+            "#000000",
+            "#000000",
+            "#000000",
+            "#000000",
+            "#000000"
+        ],
+        "textColor": [
+            "#666666"
+        ],
+        "textColorDefault": true,
+        "gridColor": [
+            "#e5e5e5"
+        ],
+        "gridColorDefault": true,
+        "width": "12",
+        "height": 6,
+        "className": "",
+        "interpolation": "step",
+        "x": 760,
+        "y": 160,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "tmld_in_temp",
+        "type": "mqtt in",
+        "z": "tmld_tab",
+        "name": "Temperature DHT11",
+        "topic": "esp32/DHT11/temperature",
+        "qos": "0",
+        "datatype": "auto",
+        "broker": "mqtt_broker",
+        "nl": false,
+        "rap": true,
+        "rh": 0,
+        "inputs": 0,
+        "x": 180,
+        "y": 520,
+        "wires": [
+            [
+                "tmld_g_temp"
+            ]
+        ]
+    },
+    {
+        "id": "tmld_in_hum",
+        "type": "mqtt in",
+        "z": "tmld_tab",
+        "name": "Humidite DHT11",
+        "topic": "esp32/DHT11/humidity",
+        "qos": "0",
+        "datatype": "auto",
+        "broker": "mqtt_broker",
+        "nl": false,
+        "rap": true,
+        "rh": 0,
+        "inputs": 0,
+        "x": 180,
+        "y": 580,
+        "wires": [
+            [
+                "tmld_g_hum"
+            ]
+        ]
+    },
+    {
+        "id": "tmld_in_bpm",
+        "type": "mqtt in",
+        "z": "tmld_tab",
+        "name": "Frequence cardiaque",
+        "topic": "esp32/MAX30102/heartRate",
+        "qos": "0",
+        "datatype": "auto",
+        "broker": "mqtt_broker",
+        "nl": false,
+        "rap": true,
+        "rh": 0,
+        "inputs": 0,
+        "x": 180,
+        "y": 640,
+        "wires": [
+            [
+                "tmld_fn_bpm"
+            ]
+        ]
+    },
+    {
+        "id": "tmld_in_spo2",
+        "type": "mqtt in",
+        "z": "tmld_tab",
+        "name": "SpO2",
+        "topic": "esp32/MAX30102/spo2",
+        "qos": "0",
+        "datatype": "auto",
+        "broker": "mqtt_broker",
+        "nl": false,
+        "rap": true,
+        "rh": 0,
+        "inputs": 0,
+        "x": 180,
+        "y": 700,
+        "wires": [
+            [
+                "tmld_fn_spo2"
+            ]
+        ]
+    },
+    {
+        "id": "tmld_in_err",
+        "type": "mqtt in",
+        "z": "tmld_tab",
+        "name": "Code erreur slave",
+        "topic": "esp32/error",
+        "qos": "0",
+        "datatype": "auto",
+        "broker": "mqtt_broker",
+        "nl": false,
+        "rap": true,
+        "rh": 0,
+        "inputs": 0,
+        "x": 180,
+        "y": 760,
+        "wires": [
+            [
+                "tmld_fn_err"
+            ]
+        ]
+    },
+    {
+        "id": "tmld_g_temp",
+        "type": "ui-gauge",
+        "z": "tmld_tab",
+        "name": "Temperature",
+        "group": "tmld_g_capteurs",
+        "order": 1,
+        "value": "payload",
+        "valueType": "msg",
+        "width": "3",
+        "height": "3",
+        "gtype": "gauge-half",
+        "gstyle": "rounded",
+        "title": "Température ambiante",
+        "alwaysShowTitle": true,
+        "floatingTitlePosition": "top-left",
+        "units": "°C",
+        "icon": "thermometer",
+        "prefix": "",
+        "suffix": "",
+        "segments": [
+            {
+                "from": "0",
+                "color": "#36a852"
+            },
+            {
+                "from": "25",
+                "color": "#e6b800"
+            },
+            {
+                "from": "37",
+                "color": "#dc3545"
+            }
+        ],
+        "min": 0,
+        "max": 50,
+        "sizeThickness": 16,
+        "sizeGap": 4,
+        "sizeKeyThickness": 8,
+        "styleRounded": true,
+        "styleGlow": false,
+        "className": "",
+        "x": 450,
+        "y": 520,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "tmld_g_hum",
+        "type": "ui-gauge",
+        "z": "tmld_tab",
+        "name": "Humidite",
+        "group": "tmld_g_capteurs",
+        "order": 2,
+        "value": "payload",
+        "valueType": "msg",
+        "width": "3",
+        "height": "3",
+        "gtype": "gauge-half",
+        "gstyle": "rounded",
+        "title": "Humidité",
+        "alwaysShowTitle": true,
+        "floatingTitlePosition": "top-left",
+        "units": "%",
+        "icon": "water-percent",
+        "prefix": "",
+        "suffix": "",
+        "segments": [
+            {
+                "from": "0",
+                "color": "#36a852"
+            },
+            {
+                "from": "40",
+                "color": "#e6b800"
+            },
+            {
+                "from": "70",
+                "color": "#dc3545"
+            }
+        ],
+        "min": 0,
+        "max": 100,
+        "sizeThickness": 16,
+        "sizeGap": 4,
+        "sizeKeyThickness": 8,
+        "styleRounded": true,
+        "styleGlow": false,
+        "className": "",
+        "x": 450,
+        "y": 580,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "tmld_fn_bpm",
+        "type": "function",
+        "z": "tmld_tab",
+        "name": "BPM valide",
+        "func": "const v = Number(msg.payload);\nconst ok = Number.isFinite(v) && v >= 30 && v <= 220;\nreturn [\n    { payload: ok ? v : 0 },\n    ok ? { topic: 'BPM', payload: v } : null\n];",
+        "outputs": 2,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 450,
+        "y": 640,
+        "wires": [
+            [
+                "tmld_g_bpm"
+            ],
+            [
+                "tmld_chart_bpm"
+            ]
+        ]
+    },
+    {
+        "id": "tmld_g_bpm",
+        "type": "ui-gauge",
+        "z": "tmld_tab",
+        "name": "BPM",
+        "group": "tmld_g_capteurs",
+        "order": 3,
+        "value": "payload",
+        "valueType": "msg",
+        "width": "3",
+        "height": "3",
+        "gtype": "gauge-half",
+        "gstyle": "needle",
+        "title": "Fréquence cardiaque",
+        "alwaysShowTitle": true,
+        "floatingTitlePosition": "top-left",
+        "units": "BPM",
+        "icon": "heart-pulse",
+        "prefix": "",
+        "suffix": "",
+        "segments": [
+            {
+                "from": "0",
+                "color": "#36a852"
+            },
+            {
+                "from": "60",
+                "color": "#e6b800"
+            },
+            {
+                "from": "100",
+                "color": "#dc3545"
+            }
+        ],
+        "min": 0,
+        "max": 180,
+        "sizeThickness": 16,
+        "sizeGap": 4,
+        "sizeKeyThickness": 8,
+        "styleRounded": true,
+        "styleGlow": false,
+        "className": "",
+        "x": 720,
+        "y": 640,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "tmld_fn_spo2",
+        "type": "function",
+        "z": "tmld_tab",
+        "name": "SpO2 valide",
+        "func": "const v = Number(msg.payload);\nmsg.payload = (Number.isFinite(v) && v > 0 && v <= 100) ? v : 0;\nreturn msg;",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 450,
+        "y": 700,
+        "wires": [
+            [
+                "tmld_g_spo2"
+            ]
+        ]
+    },
+    {
+        "id": "tmld_g_spo2",
+        "type": "ui-gauge",
+        "z": "tmld_tab",
+        "name": "SpO2",
+        "group": "tmld_g_capteurs",
+        "order": 4,
+        "value": "payload",
+        "valueType": "msg",
+        "width": "3",
+        "height": "3",
+        "gtype": "gauge-half",
+        "gstyle": "rounded",
+        "title": "Saturation en oxygène",
+        "alwaysShowTitle": true,
+        "floatingTitlePosition": "top-left",
+        "units": "%",
+        "icon": "heart-pulse",
+        "prefix": "",
+        "suffix": "",
+        "segments": [
+            {
+                "from": "0",
+                "color": "#dc3545"
+            },
+            {
+                "from": "90",
+                "color": "#e6b800"
+            },
+            {
+                "from": "95",
+                "color": "#36a852"
+            }
+        ],
+        "min": 0,
+        "max": 100,
+        "sizeThickness": 16,
+        "sizeGap": 4,
+        "sizeKeyThickness": 8,
+        "styleRounded": true,
+        "styleGlow": false,
+        "className": "",
+        "x": 720,
+        "y": 700,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "tmld_chart_bpm",
+        "type": "ui-chart",
+        "z": "tmld_tab",
+        "group": "tmld_g_capteurs",
+        "name": "Historique BPM",
+        "label": "Rythme cardiaque (BPM)",
+        "order": 5,
+        "chartType": "line",
+        "category": "topic",
+        "categoryType": "msg",
+        "xAxisLabel": "",
+        "xAxisProperty": "",
+        "xAxisPropertyType": "property",
+        "xAxisType": "time",
+        "xAxisFormat": "",
+        "xAxisFormatType": "auto",
+        "xmin": "",
+        "xmax": "",
+        "yAxisLabel": "",
+        "yAxisProperty": "",
+        "yAxisPropertyType": "property",
+        "ymin": "40",
+        "ymax": "180",
+        "bins": "",
+        "action": "append",
+        "stackSeries": false,
+        "pointShape": "circle",
+        "pointRadius": "2",
+        "showLegend": false,
+        "removeOlder": "10",
+        "removeOlderUnit": "60",
+        "removeOlderPoints": "200",
+        "colors": [
+            "#d62728",
+            "#000000",
+            "#000000",
+            "#000000",
+            "#000000",
+            "#000000",
+            "#000000",
+            "#000000",
+            "#000000"
+        ],
+        "textColor": [
+            "#666666"
+        ],
+        "textColorDefault": true,
+        "gridColor": [
+            "#e5e5e5"
+        ],
+        "gridColorDefault": true,
+        "width": "12",
+        "height": 5,
+        "className": "",
+        "interpolation": "linear",
+        "x": 720,
+        "y": 580,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "tmld_fn_err",
+        "type": "function",
+        "z": "tmld_tab",
+        "name": "Traduction code erreur",
+        "func": "const e = {0:'0 - Aucun problème',1:'1 - WiFi déconnecté',2:'2 - Capteur déconnecté',3:'3 - Erreur de lecture capteur',4:'4 - Limite température dépassée',5:'5 - Tension faible',6:'6 - Liaison série perdue',7:'7 - Mémoire faible',8:'8 - Erreur I2C',9:'9 - Watchdog',10:'10 - Erreur inconnue',11:'11 - MQTT déconnecté'};\nconst c = Number(msg.payload);\nmsg.payload = e[c] || ('Code erreur inconnu : ' + msg.payload);\nreturn msg;",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 450,
+        "y": 760,
+        "wires": [
+            [
+                "tmld_txt_err"
+            ]
+        ]
+    },
+    {
+        "id": "tmld_txt_err",
+        "type": "ui-text",
+        "z": "tmld_tab",
+        "group": "tmld_g_capteurs",
+        "order": 6,
+        "width": "12",
+        "height": "1",
+        "name": "Diagnostic slave",
+        "label": "Diagnostic de l'ESP32 slave",
+        "format": "{{msg.payload}}",
+        "layout": "row-spread",
+        "style": true,
+        "font": "",
+        "fontSize": "16",
+        "color": "#1976d2",
+        "wrapText": true,
+        "className": "",
+        "value": "payload",
+        "valueType": "msg",
+        "x": 720,
+        "y": 760,
+        "wires": []
+    },
+    {
+        "id": "mqtt_broker",
+        "type": "mqtt-broker",
+        "name": "MQTT Raspberry Pi",
+        "broker": "172.18.32.43",
+        "port": "1883",
+        "clientid": "NodeRED_Patient",
+        "autoConnect": true,
+        "usetls": false,
+        "protocolVersion": "4",
+        "keepalive": "60",
+        "cleansession": true
+    },
+    {
+        "id": "795bf448bb83b6e8",
+        "type": "ui-base",
+        "name": "My Dashboard",
+        "path": "/dashboard",
+        "appIcon": "",
+        "includeClientData": true,
+        "acceptsClientConfig": [
+            "ui-notification",
+            "ui-control"
+        ],
+        "showPathInSidebar": false,
+        "headerContent": "page",
+        "navigationStyle": "default",
+        "titleBarStyle": "default",
+        "showReconnectNotification": true,
+        "notificationDisplayTime": 1,
+        "showDisconnectNotification": true,
+        "allowInstall": false
+    },
+    {
+        "id": "tmld_g_alarme",
+        "type": "ui-group",
+        "name": "État de l'alarme",
+        "page": "tmld_page",
+        "width": "12",
+        "height": "1",
+        "order": 1,
+        "showTitle": false,
+        "className": "",
+        "visible": "true",
+        "disabled": "false",
+        "groupType": "default"
+    },
+    {
+        "id": "tmld_g_modeles",
+        "type": "ui-group",
+        "name": "Modèles TinyML embarqués",
+        "page": "tmld_page",
+        "width": "12",
+        "height": "1",
+        "order": 2,
+        "showTitle": true,
+        "className": "",
+        "visible": "true",
+        "disabled": "false",
+        "groupType": "default"
+    },
+    {
+        "id": "tmld_g_histo",
+        "type": "ui-group",
+        "name": "Historique",
+        "page": "tmld_page",
+        "width": "12",
+        "height": "1",
+        "order": 4,
+        "showTitle": true,
+        "className": "",
+        "visible": "true",
+        "disabled": "false",
+        "groupType": "default"
+    },
+    {
+        "id": "tmld_g_capteurs",
+        "type": "ui-group",
+        "name": "Capteurs",
+        "page": "tmld_page",
+        "width": "12",
+        "height": "1",
+        "order": 3,
+        "showTitle": true,
+        "className": "",
+        "visible": "true",
+        "disabled": "false",
+        "groupType": "default"
+    },
+    {
+        "id": "tmld_page",
+        "type": "ui-page",
+        "name": "TinyML - Santé et pénibilité",
+        "ui": "795bf448bb83b6e8",
+        "path": "/sante-tinyml",
+        "icon": "heart-pulse",
+        "layout": "grid",
+        "theme": "tmld_theme",
+        "order": 7,
+        "className": "",
+        "visible": true,
+        "disabled": false
+    },
+    {
+        "id": "tmld_theme",
+        "type": "ui-theme",
+        "name": "Theme TinyML",
+        "colors": {
+            "surface": "#ffffff",
+            "primary": "#1f5fbf",
+            "bgPage": "#eef2f7",
+            "groupBg": "#f7f9fc",
+            "groupOutline": "#dbe3ee"
+        },
+        "sizes": {
+            "density": "default",
+            "pagePadding": "16px",
+            "groupGap": "16px",
+            "groupBorderRadius": "14px",
+            "widgetGap": "12px"
+        }
+    },
+    {
+        "id": "d6f54b450a132973",
+        "type": "global-config",
+        "env": [],
+        "modules": {
+            "@flowfuse/node-red-dashboard": "1.36.1"
+        }
+    }
+]
